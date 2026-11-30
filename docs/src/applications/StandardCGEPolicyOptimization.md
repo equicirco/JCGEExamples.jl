@@ -94,4 +94,3 @@ julia --project=examples/StandardCGEPolicyOptimization examples/StandardCGEPolic
 This example illustrates constrained policy optimization. The selected policy
 is a feasible improvement within the declared search bounds; a finite heuristic
 search does not guarantee a global optimum.
-

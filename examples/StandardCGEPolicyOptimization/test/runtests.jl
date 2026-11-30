@@ -49,4 +49,3 @@ using .StandardCGEPolicyOptimization
     println("Revenue = ", result.checked.revenue,
         "; maximum equilibrium residual = ", result.checked.max_residual)
 end
-
