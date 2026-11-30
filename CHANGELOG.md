@@ -10,6 +10,14 @@ Removed: For features removed in this release.
 Fixed: For any bug fixes.
 Security: For vulnerabilities.
 
+## [0.2.2] - 2026-11-30
+### Added
+- StandardCGEPolicyOptimization: constrained production-tax optimization using
+  Differential Evolution through JCGEOptimize, with documentation and solver-backed tests.
+
+### Fixed
+- Require JCGERuntime 0.1.7 for JuMP expression-sum compatibility.
+
 ## [0.2.1] - 2026-09-22
 ### Added
 - GTAP7MCP: a PATH/MCP companion to the compact GTAP7 example, sharing its synthetic fixture and declared counterfactuals.

@@ -22,6 +22,7 @@ makedocs(
         "Model Pages" => [
             "SimpleCGE" => "models/SimpleCGE.md",
             "StandardCGE" => "models/StandardCGE.md",
+            "StandardCGEPolicyOptimization" => "models/StandardCGEPolicyOptimization.md",
             "LargeCountryCGE" => "models/LargeCountryCGE.md",
             "TwoCountryCGE" => "models/TwoCountryCGE.md",
             "MonopolyCGE" => "models/MonopolyCGE.md",

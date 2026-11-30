@@ -50,6 +50,7 @@ All sections should be present (empty is allowed), and the following must be non
 
 ## Models
 - `StandardCGE`: Chapter 6, Hosoe, N, Gasawa, K, and Hashimoto, H. Handbook of Computable General Equilibrium Modeling. University of Tokyo Press, Tokyo, Japan, 2004.
+- `StandardCGEPolicyOptimization`: production-tax optimization around StandardCGE using Differential Evolution through JCGEOptimize; see the [example guide](docs/src/models/StandardCGEPolicyOptimization.md).
 - `SimpleCGE`: Chapter 5, Hosoe, N, Gasawa, K, and Hashimoto, H. Handbook of Computable General Equilibrium Modeling. University of Tokyo Press, Tokyo, Japan, 2004.
 - `LargeCountryCGE`: Chapter 10.2, Hosoe, N, Gasawa, K, and Hashimoto, H. Handbook of Computable General Equilibrium Modeling. University of Tokyo Press, Tokyo, Japan, 2004.
 - `TwoCountryCGE`: Chapter 10.3, Hosoe, N, Gasawa, K, and Hashimoto, H. Handbook of Computable General Equilibrium Modeling. University of Tokyo Press, Tokyo, Japan, 2004.

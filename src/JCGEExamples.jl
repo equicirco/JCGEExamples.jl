@@ -4,6 +4,7 @@ Collection of example CGE models built with JCGE blocks.
 module JCGEExamples
 
 export StandardCGE
+export StandardCGEPolicyOptimization
 export SimpleCGE
 export LargeCountryCGE
 export TwoCountryCGE
@@ -21,6 +22,7 @@ export GTAP7
 export GTAP7MCP
 
 include("../models/StandardCGE/StandardCGE.jl")
+include("../models/StandardCGEPolicyOptimization/StandardCGEPolicyOptimization.jl")
 include("../models/SimpleCGE/SimpleCGE.jl")
 include("../models/LargeCountryCGE/LargeCountryCGE.jl")
 include("../models/TwoCountryCGE/TwoCountryCGE.jl")
