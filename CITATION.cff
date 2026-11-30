@@ -1,8 +1,7 @@
 cff-version: 1.2.0
 title: JCGEExamples.jl - Reference models and examples for JCGE.
 message: >-
-  v0.2.1 - Adds GTAP7MCP, a PATH/MCP companion to the compact GTAP7 example
-  with the same open synthetic fixture and declared counterfactuals.
+  v0.2.2 - Adds StandardCGE policy optimization with JCGEOptimize.
 type: software
 doi: 10.5281/zenodo.18335739
 authors:
