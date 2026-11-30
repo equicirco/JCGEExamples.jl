@@ -17,9 +17,6 @@ makedocs(
     pages = [
         "Home" => "index.md",
         "Usage" => "usage.md",
-        "Applications" => [
-            "Policy optimization" => "applications/StandardCGEPolicyOptimization.md",
-        ],
         "API" => "api.md",
         "Models" => "models.md",
         "Model Pages" => [

@@ -1,6 +1,6 @@
 name = "JCGEExamples"
 uuid = "0291785c-4d3c-45ec-ba8e-d8f5428f97c2"
-version = "0.2.2"
+version = "0.2.1"
 authors = ["Riccardo Boero <ribo@nilu.no>"]
 
 [deps]
@@ -26,7 +26,7 @@ Ipopt = "1"
 JCGEBlocks = "0.1"
 JCGECalibrate = "0.1"
 JCGECore = "0.1"
-JCGERuntime = "0.1.7"
+JCGERuntime = "0.1"
 JuMP = "1"
 MPSGE = "0.6"
 MathOptInterface = "1"

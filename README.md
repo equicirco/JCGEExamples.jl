@@ -66,13 +66,6 @@ All sections should be present (empty is allowed), and the following must be non
 - `GTAP7`: independent, data-driven implementation of the core GTAP Standard 7 multi-region structure, with an open synthetic fixture and factor-endowment, productivity, tax, preference, saving, and delivery-cost shocks.
 - `GTAP7MCP`: PATH/MCP companion to the compact GTAP7 model, with the same open synthetic fixture and declared counterfactuals.
 
-## Optimization applications
-
-`examples/StandardCGEPolicyOptimization/` demonstrates constrained production-tax
-optimization around StandardCGE, using Differential Evolution through JCGEOptimize
-and Metaheuristics.jl, with Ipopt for equilibrium solves and solver-backed checks. See the
-[application guide](docs/src/applications/StandardCGEPolicyOptimization.md).
-
 ## Optional solve tests (CI)
 Solver-based tests are gated behind `JCGE_SOLVE_TESTS=1` and run via a manual GitHub Actions workflow:
 - Workflow name: `Solve Tests`
