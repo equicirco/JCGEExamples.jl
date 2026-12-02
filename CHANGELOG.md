@@ -10,7 +10,7 @@ Removed: For features removed in this release.
 Fixed: For any bug fixes.
 Security: For vulnerabilities.
 
-## [0.2.2] - 2026-11-30
+## [0.2.2] - 2026-12-03
 ### Added
 - StandardCGEPolicyOptimization: constrained production-tax optimization using
   Differential Evolution through JCGEOptimize, with documentation and solver-backed tests.
