@@ -6,12 +6,18 @@ theory and documentation, with no dependency on another implementation.
 
 The current layer includes regional production, GTAP's non-homothetic CDE
 private demand, differentiated bilateral sourcing and sales, regional external
-accounts, and a global saving--investment closure. It solves as an equality/NLP
-system with Ipopt. Declared counterfactuals cover regional factor endowments,
+accounts, a global transport-service pool, and a global saving--investment
+closure. It solves as an equality/NLP system with Ipopt. Declared
+counterfactuals cover regional factor endowments,
 productivity, output and direct taxes, private and government preferences,
 private saving, and the delivery cost of one bilateral trade route. The bundled
-two-region/two-product data are synthetic and exist solely to test calibration,
-closure, and scenario execution.
+two-region/three-product data (agriculture, manufacturing, and transport) are
+synthetic and test calibration, closure, and scenario execution.
+
+The fixture retains perfect transformation (`cet_elasticity = Inf`) from the
+source baseline. Finite elasticities are supported with the CET power exponent
+`1 + 1/ψ`, so elasticity two gives exponent 1.5. These sales-allocation
+parameters are calibrated separately from the Armington CES parameters.
 
 ```julia
 shock = scenario(:factor_endowment;
@@ -24,9 +30,11 @@ trade_cost = scenario(:trade_cost;
     trade_cost_multiplier=1.10)
 ```
 
-`trade_cost` changes the route's calibrated delivery wedge. It is neither a
-tariff nor a transport-margin account; those GTAP components are outside this
-core example.
+`trade_cost` multiplies the transport services required per unit shipped on
+the selected route. Delivered prices equal seller prices plus those services'
+cost. Following GTAP's trade-margin equations, a global pool purchases the
+services from regional producers using CES sourcing. Every delivery payment
+therefore finances production and enters the commodity accounts.
 
 GTAP data are licensed and are not included. See [schema.md](schema.md) for
 the normalized input tables expected from a user-supplied licensed aggregation.

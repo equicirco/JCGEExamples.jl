@@ -244,13 +244,13 @@ $$
 `armington.eqM[BRD]`
 
 $$
-M_{i} = ({gamma_{i}}^{eta_i} \cdot {delta\_m}_{i} \cdot pq_{i} / (1 + 0 + {tau\_m}_{i}) \cdot pm_{i})^{1/(1-eta_i)} \cdot Q_{i}
+M_{i} = \left(\frac{{gamma_{i}}^{eta_i} \cdot {delta\_m}_{i} \cdot pq_{i}}{(1 + 0 + {tau\_m}_{i}) \cdot pm_{i}}\right)^{1/(1-eta_i)} \cdot Q_{i}
 $$
 
 `armington.eqD[BRD]`
 
 $$
-D_{i} = ({gamma_{i}}^{eta_i} \cdot {delta\_d}_{i} \cdot pq_{i} / 1 \cdot pd_{i})^{1/(1-eta_i)} \cdot Q_{i}
+D_{i} = \left(\frac{{gamma_{i}}^{eta_i} \cdot {delta\_d}_{i} \cdot pq_{i}}{1 \cdot pd_{i}}\right)^{1/(1-eta_i)} \cdot Q_{i}
 $$
 
 `armington.eqQ[MLK]`
@@ -262,13 +262,13 @@ $$
 `armington.eqM[MLK]`
 
 $$
-M_{i} = ({gamma_{i}}^{eta_i} \cdot {delta\_m}_{i} \cdot pq_{i} / (1 + 0 + {tau\_m}_{i}) \cdot pm_{i})^{1/(1-eta_i)} \cdot Q_{i}
+M_{i} = \left(\frac{{gamma_{i}}^{eta_i} \cdot {delta\_m}_{i} \cdot pq_{i}}{(1 + 0 + {tau\_m}_{i}) \cdot pm_{i}}\right)^{1/(1-eta_i)} \cdot Q_{i}
 $$
 
 `armington.eqD[MLK]`
 
 $$
-D_{i} = ({gamma_{i}}^{eta_i} \cdot {delta\_d}_{i} \cdot pq_{i} / 1 \cdot pd_{i})^{1/(1-eta_i)} \cdot Q_{i}
+D_{i} = \left(\frac{{gamma_{i}}^{eta_i} \cdot {delta\_d}_{i} \cdot pq_{i}}{1 \cdot pd_{i}}\right)^{1/(1-eta_i)} \cdot Q_{i}
 $$
 
 `transformation.eqZ[BRD]`

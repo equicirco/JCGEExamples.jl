@@ -23,6 +23,7 @@ using JCGEOptimize: evaluation_rows
 import JCGEOutput
 using JuMP
 using Ipopt
+import CSV, DataFrames
 import MathOptInterface as MOI
 
 @testset "JCGEExamples" begin
@@ -161,15 +162,17 @@ import MathOptInterface as MOI
     )
     @test isapprox(
         gtap_block(gtap_scenario_specs[:trade_cost], :bilateral_trade).params.delivery_wedge[:MANUF_EAST_WEST],
-        1.01 * gtap_block(gtap_spec, :bilateral_trade).params.delivery_wedge[:MANUF_EAST_WEST],
+        1.0 + 1.01 * (gtap_block(gtap_spec, :bilateral_trade).params.delivery_wedge[:MANUF_EAST_WEST] - 1.0),
     )
 
     gtap_data = GTAP7.load_data()
     @test gtap_data.regions == [:EAST, :WEST]
-    @test gtap_data.products == [:AGRI, :MANUF]
-    @test length(gtap_data.routes) == 8
-    @test length(gtap_data.substitution_parameter) == 4
-    @test length(gtap_data.expansion_parameter) == 4
+    @test gtap_data.products == [:AGRI, :MANUF, :TRANS]
+    @test length(gtap_data.routes) == 12
+    @test length(gtap_data.substitution_parameter) == 6
+    @test length(gtap_data.expansion_parameter) == 6
+    @test length(gtap_data.margin_requirement) == 4
+    @test gtap_data.margin_supply == Dict((:TRANS, :EAST) => 6.0, (:TRANS, :WEST) => 6.0)
 
     gtap_calibrations = Dict(
         region => GTAP7._regional_calibration(gtap_data.sam_tables[region])
@@ -185,14 +188,197 @@ import MathOptInterface as MOI
         cp(GTAP7.datadir(), malformed)
         elasticity_file = joinpath(malformed, "elasticities.csv")
         text = read(elasticity_file, String)
-        write(elasticity_file, replace(text, "AGRI,EAST,2,2,0.75,0.90" => "AGRI,EAST,2,2,0.0,0.90"))
+        write(elasticity_file, replace(text, "AGRI,EAST,2,Inf,0.75,0.90" => "AGRI,EAST,2,Inf,0.0,0.90"))
         @test_throws ErrorException GTAP7.load_data(malformed)
     end
 
 
 end
 
+@testset "StandardCGE bundled calibration" begin
+    for spec in (StandardCGE.model(), StandardCGE.baseline())
+        @test spec.name == "StandardCGE"
+        @test validate_spec(spec).ok
+        @test spec.model.sets.commodities == [:BRD, :MLK]
+    end
+    custom_goods = ["AGRI", "MANU", "SERV", "FINA"]
+    custom_path = joinpath(StandardCGE.datadir(), "sam_4_2.csv")
+    custom_table = StandardCGE.JCGECalibrate.load_sam_table(custom_path; goods=custom_goods)
+    for spec in (StandardCGE.model(; sam_path=custom_path, goods=custom_goods),
+        StandardCGE.model(; sam_table=custom_table, sam_path="unused.csv"))
+        @test spec.model.sets.commodities == Symbol.(custom_goods)
+        @test validate_spec(spec).ok
+    end
+    run = StandardCGE.solve()
+    @test JuMP.termination_status(run.context.model) in (MOI.OPTIMAL, MOI.LOCALLY_SOLVED)
+    JCGERuntime.evaluate_residuals!(run.context)
+    @test JCGERuntime.summarize_residuals(run.context).max_abs <= 1e-6
+end
+
+@testset "GTAP7 CET calibration" begin
+    data = GTAP7.load_data()
+    calibrations = Dict(region => GTAP7._regional_calibration(data.sam_tables[region])
+        for region in data.regions)
+    goods = GTAP7._regional_mapping(data.products, data.regions)
+    trade = GTAP7._trade_parameters(data, calibrations, goods)
+    @test all(==(Inf), values(data.cet_elasticity))
+    @test all(==(1.0), values(trade.cet_exponent))
+    for route in data.routes
+        route.origin == :ROW && continue
+        key = (route.product, route.origin)
+        @test isapprox(trade.cet_scale[key] * trade.cet_share[route.id], 1.0)
+    end
+
+    flows = [30.0, 70.0]
+    shares, scale, exponent = GTAP7._calibrate_cet(flows, 100.0, 2.0)
+    @test exponent == 1.5
+    @test isapprox(scale * sum(shares .* flows .^ exponent) ^ inv(exponent), 100.0)
+    @test all(isapprox.(scale ^ exponent .* shares .* (flows ./ 100.0) .^ (exponent - 1.0), 1.0))
+    @test isapprox((1.1 * shares[2] / shares[1]) ^ (1.0 / (exponent - 1.0)),
+        flows[1] / flows[2] * 1.1 ^ 2)
+    for elasticity in (0.0, -1.0, -Inf, NaN)
+        @test_throws ErrorException GTAP7._calibrate_cet(flows, 100.0, elasticity)
+    end
+    mktempdir() do temp_dir
+        finite_data_dir = joinpath(temp_dir, "finite_cet")
+        cp(GTAP7.datadir(), finite_data_dir)
+        elasticity_file = joinpath(finite_data_dir, "elasticities.csv")
+        write(elasticity_file, replace(read(elasticity_file, String), ",Inf," => ",2,"))
+        finite_data = GTAP7.load_data(finite_data_dir)
+        finite_trade = GTAP7._trade_parameters(finite_data, calibrations, goods)
+        @test all(==(1.5), values(finite_trade.cet_exponent))
+        @test validate_spec(GTAP7.model(data_dir=finite_data_dir)).ok
+    end
+end
+
+@testset "GTAP7 transport margins" begin
+    data = GTAP7.load_data()
+    for table in values(data.sam_tables)
+        @test all(isapprox.(vec(sum(table.sam.data; dims=1)), vec(sum(table.sam.data; dims=2))))
+    end
+    function check_transport_accounts(run, data)
+        ctx = run.context
+        v(name, indices...) = JuMP.value(ctx.variables[JCGEBlocks.global_var(name, indices...)])
+        @test JuMP.termination_status(ctx.model) in (MOI.OPTIMAL, MOI.LOCALLY_SOLVED)
+        JCGERuntime.evaluate_residuals!(ctx)
+        # Includes the redundant commodity market, not just enforced equations.
+        @test JCGERuntime.summarize_residuals(ctx).max_abs <= 1e-6
+        delivery_payments = sum((v(:pD, route.id) - v(:pS, route.id)) * v(:T, route.id) for route in data.routes)
+        transport_sales = sum(v(:pq, Symbol(mode, "_", region)) * v(:XM_MARGIN, mode, region)
+            for (mode, region) in keys(data.margin_supply))
+        pool_sales = sum(v(:P_MARGIN, mode) * v(:XT_MARGIN, mode) for mode in keys(data.margin_elasticity))
+        @test isapprox(delivery_payments, transport_sales; atol=1e-7, rtol=1e-8)
+        @test isapprox(transport_sales, pool_sales; atol=1e-7, rtol=1e-8)
+        return v
+    end
+    quiet_ipopt = JuMP.optimizer_with_attributes(Ipopt.Optimizer, "print_level" => 0, "sb" => "yes")
+    solvers = ((GTAP7.solve, quiet_ipopt), (GTAP7MCP.solve, GTAP7MCP.PATHSolver.Optimizer))
+    for (solve_gtap, optimizer) in solvers
+        run = solve_gtap(; optimizer)
+        v = check_transport_accounts(run, data)
+        @test isapprox(v(:XT_MARGIN, :TRANS), 12.0; atol=1e-7)
+        for ((mode, region), observed) in data.margin_supply
+            @test isapprox(v(:XM_MARGIN, mode, region), observed; atol=1e-7)
+        end
+        for region in data.regions, product in data.products
+            good = Symbol(product, "_", region)
+            cal = GTAP7._regional_calibration(data.sam_tables[region])
+            @test isapprox(v(:Xp, good), cal.start.Xp0[product]; atol=1e-6)
+        end
+        for multiplier in (0.9, 1.01, 1.10)
+            shocked = solve_gtap(; optimizer, scenario_name=:trade_cost,
+                trade_route=:MANUF_EAST_WEST, trade_cost_multiplier=multiplier)
+            sv = check_transport_accounts(shocked, data)
+            @test isapprox(sv(:pD, :MANUF_EAST_WEST) - sv(:pS, :MANUF_EAST_WEST),
+                0.1 * multiplier * sv(:P_MARGIN, :TRANS); atol=1e-8)
+        end
+    end
+    mktempdir() do dir
+        fixture = joinpath(dir, "gtap_row_freight")
+        cp(GTAP7.datadir(), fixture)
+        # Split one shipment at the external border and charge freight on the export.
+        trade_path = joinpath(fixture, "trade.csv")
+        trade = read(trade_path, String)
+        write(trade_path, replace(trade,
+            "MANUF_EAST_WEST,MANUF,EAST,WEST,30,1.1" =>
+            "MANUF_EAST_ROW,MANUF,EAST,ROW,30,1.1\nMANUF_ROW_WEST,MANUF,ROW,WEST,30,1"))
+        margin_path = joinpath(fixture, "margins.csv")
+        write(margin_path, replace(read(margin_path, String), "MANUF_EAST_WEST" => "MANUF_EAST_ROW"))
+
+        # The importer's ledger replaces three units of landed cost with foreign lending.
+        west_path = joinpath(fixture, "sam_WEST.csv")
+        west = CSV.read(west_path, DataFrames.DataFrame)
+        west[west.label .== "MANUF", :HOH] .-= 3
+        west[west.label .== "EXT", :MANUF] .-= 3
+        west[west.label .== "INV", :HOH] .+= 3
+        west[west.label .== "INV", :EXT] .-= 3
+        CSV.write(west_path, west)
+        row_data = GTAP7.load_data(fixture)
+        west_sam = row_data.sam_tables[:WEST].sam.data
+        @test vec(sum(west_sam; dims=1)) == vec(sum(west_sam; dims=2))
+
+        for (solve_gtap, optimizer) in solvers, scenario_name in (:baseline, :trade_cost)
+            run = solve_gtap(; optimizer, data_dir=fixture, scenario_name,
+                trade_route=:MANUF_EAST_ROW, trade_cost_multiplier=1.10)
+            v = check_transport_accounts(run, row_data)
+            exports = v(:T, :MANUF_EAST_ROW)
+            imports = v(:T, :MANUF_ROW_WEST)
+            freight = (v(:pD, :MANUF_EAST_ROW) - v(:pS, :MANUF_EAST_ROW)) * exports
+            pool_revenue = v(:P_MARGIN, :TRANS) * v(:XT_MARGIN, :TRANS)
+            east_share = v(:pq, :TRANS_EAST) * v(:XM_MARGIN, :TRANS, :EAST) / pool_revenue
+            @test isapprox(v(:FSAV, :EAST), -v(:pS, :MANUF_EAST_ROW) * exports - east_share * freight; atol=1e-7)
+            @test isapprox(v(:FSAV, :WEST), v(:pS, :MANUF_ROW_WEST) * imports - (1 - east_share) * freight; atol=1e-7)
+            if scenario_name == :baseline
+                @test isapprox(freight, 3.0; atol=1e-7)
+                @test isapprox(v(:GLOBAL_INV), 60.0; atol=1e-7)
+            end
+        end
+    end
+    mktempdir() do dir
+        fixture = joinpath(dir, "gtap_transport")
+        cp(GTAP7.datadir(), fixture)
+        elasticities = joinpath(fixture, "elasticities.csv")
+        write(elasticities, replace(read(elasticities, String), ",Inf," => ",2,"))
+        for (solve_gtap, optimizer) in solvers
+            run = solve_gtap(; optimizer, data_dir=fixture, scenario_name=:trade_cost,
+                trade_route=:MANUF_EAST_WEST, trade_cost_multiplier=1.10)
+            check_transport_accounts(run, GTAP7.load_data(fixture))
+        end
+        suppliers = joinpath(fixture, "margin_supply.csv")
+        write(suppliers, replace(read(suppliers, String), ",6,2" => ",6,1"))
+        for (solve_gtap, optimizer) in solvers
+            run = solve_gtap(; optimizer, data_dir=fixture, scenario_name=:trade_cost,
+                trade_route=:MANUF_EAST_WEST, trade_cost_multiplier=1.10)
+            check_transport_accounts(run, GTAP7.load_data(fixture))
+        end
+        write(suppliers, replace(read(suppliers, String), ",6,1" => ",7,1"))
+        @test_throws ErrorException GTAP7.load_data(fixture)
+    end
+    mktempdir() do dir
+        fixture = joinpath(dir, "gtap_bad_margin")
+        cp(GTAP7.datadir(), fixture)
+        margins = joinpath(fixture, "margins.csv")
+        original = read(margins, String)
+        for invalid in (replace(original, "0.1" => "-0.1"),
+            replace(original, "TRANS" => "UNKNOWN"),
+            replace(original, "AGRI_EAST_WEST" => "UNKNOWN"),
+            original * "AGRI_EAST_WEST,TRANS,0.1\n")
+            write(margins, invalid)
+            @test_throws ErrorException GTAP7.load_data(fixture)
+        end
+        write(margins, original)
+        trade = joinpath(fixture, "trade.csv")
+        write(trade, replace(read(trade, String), ",1.1" => ",1.2"))
+        @test_throws ErrorException GTAP7.load_data(fixture)
+    end
+end
+
 @testset "StandardCGE policy optimization" begin
+    reference = PolicyOptimization.model()
+    @test :model in names(PolicyOptimization)
+    @test PolicyOptimization.model !== StandardCGE.model
+    @test reference isa JCGECore.RunSpec
+    @test validate_spec(reference).ok
     setup = PolicyOptimization.problem()
     @test setup.baseline.valid
     @test isapprox(setup.baseline.revenue, 35.0; atol = 1e-6)
@@ -361,7 +547,7 @@ if get(ENV, "JCGE_SOLVE_TESTS", "0") == "1"
         gtap_residuals = JCGERuntime.evaluate_residuals!(result_gtap.context)
         @test JCGERuntime.summarize_residuals(gtap_residuals).max_abs <= 1.0e-7
         for variable in (:Xp_AGRI_EAST, :Xp_MANUF_EAST, :Xp_AGRI_WEST, :Xp_MANUF_WEST)
-            @test isapprox(JuMP.value(result_gtap.context.variables[variable]), 70.0; atol=1.0e-6, rtol=1.0e-8)
+            @test isapprox(JuMP.value(result_gtap.context.variables[variable]), 73.0; atol=1.0e-6, rtol=1.0e-8)
         end
 
         gtap_solve_scenarios = [
@@ -404,7 +590,7 @@ if get(ENV, "JCGE_SOLVE_TESTS", "0") == "1"
             )),
         ]
         for (scenario_name, kwargs) in gtap_solve_scenarios
-            result_gtap_scenario = GTAP7.solve(
+            result_gtap_scenario = GTAP7.solve(;
                 scenario_name=scenario_name,
                 kwargs...,
                 optimizer=Ipopt.Optimizer,
@@ -429,7 +615,25 @@ end
     @test result_kor_mcp.summary.count >= 0
 
     result_kehomge = KEHOMGE.solve()
-    @test result_kehomge.summary.count >= 0
+    @testset "KEHOMGE starting prices" begin
+        starts = (
+            EQ1 = [1.0, 1.0, 1.0, 0.2],
+            EQ2 = [1.0, 1.0, 0.2, 1.0],
+            EQ3 = [1.0, 0.8, 0.7, 1.0],
+        )
+        solved_prices = map(keys(starts)) do eq
+            result = eq === :EQ1 ? result_kehomge : KEHOMGE.solve(; eq)
+            ctx = result.context
+            prices = [ctx.variables[name] for name in (:pq_G1, :pq_G2, :pq_G3, :pq_G4)]
+            @test JuMP.termination_status(ctx.model) in (MOI.OPTIMAL, MOI.LOCALLY_SOLVED)
+            @test JuMP.start_value.(prices) == starts[eq]
+            JuMP.value.(prices)
+        end
+        for i in eachindex(solved_prices), j in (i + 1):length(solved_prices)
+            @test !isapprox(solved_prices[i], solved_prices[j]; rtol=1e-4)
+        end
+        @test_throws ArgumentError KEHOMGE.model(; eq=:unknown)
+    end
 
     result_gtap_mcp = GTAP7MCP.solve()
     status_gtap_mcp = MOI.get(result_gtap_mcp.context.model, MOI.TerminationStatus())
@@ -472,6 +676,28 @@ end
     end
 end
 
+
+if !isempty(get(ENV, "JCGE_GTAP7_FULL_DATA_DIR", ""))
+    @testset "GTAP7 full-data baseline build" begin
+        data_dir = ENV["JCGE_GTAP7_FULL_DATA_DIR"]
+        residual_region = Symbol(get(ENV, "JCGE_GTAP7_FULL_RESIDUAL_REGION", "NAmerica"))
+        spec = GTAP7.full_model(; data_dir, residual_region)
+        @test JCGECore.validate_spec(spec).ok
+
+        ctx = JCGERuntime.KernelContext(model=JuMP.Model())
+        for block in spec.model.blocks
+            JCGECore.build!(block, ctx, spec)
+        end
+        JCGERuntime.compile_equations!(ctx; closure=spec.closure)
+        @test JuMP.num_constraints(ctx.model; count_variable_in_set_constraints=false) > 0
+
+        JCGERuntime.evaluate_start_residuals!(ctx)
+        residuals = JCGERuntime.equation_residuals(ctx)
+        @test !isempty(residuals)
+        @test all(row -> isfinite(row.residual), residuals)
+        @info "GTAP7 full baseline starting-point residuals" summary=JCGERuntime.summarize_residuals(ctx)
+    end
+end
 
 if get(ENV, "JCGE_COMPARE_SOLUTIONS", "0") == "1"
     @testset "JCGEExamples.Compare.Solutions" begin

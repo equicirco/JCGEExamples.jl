@@ -1,5 +1,7 @@
 product,region,armington_elasticity,cet_elasticity,subpar,incpar
-AGRI,EAST,2,2,0.75,0.90
-MANUF,EAST,2,2,0.90,1.10
-AGRI,WEST,2,2,0.80,0.95
-MANUF,WEST,2,2,0.85,1.05
+AGRI,EAST,2,Inf,0.75,0.90
+MANUF,EAST,2,Inf,0.90,1.10
+AGRI,WEST,2,Inf,0.80,0.95
+MANUF,WEST,2,Inf,0.85,1.05
+TRANS,EAST,2,Inf,0.80,1.00
+TRANS,WEST,2,Inf,0.80,1.00

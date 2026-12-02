@@ -2,7 +2,7 @@
 
 julia_version = "1.12.5"
 manifest_format = "2.0"
-project_hash = "9e9b447a0aff75f3a526dc9247b9d9d24d4b1aa8"
+project_hash = "d92c76b9183a8086a932581b3d410facf7d75798"
 
 [[deps.ASL_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl", "Pkg"]
@@ -438,9 +438,9 @@ version = "1.0.0"
 
 [[deps.JCGEBlocks]]
 deps = ["JCGECore", "JCGERuntime", "JuMP", "MathOptInterface", "Test"]
-git-tree-sha1 = "1ec8654dc4bcdf2ef30b41c95f0236640e62088b"
+git-tree-sha1 = "a96909f4b58b419da852dbd82017a2571cbdaee0"
 uuid = "e7e2410e-b632-4869-8943-8241db0dfb31"
-version = "0.1.7"
+version = "0.1.8"
 
 [[deps.JCGECalibrate]]
 deps = ["CSV", "DataFrames", "Test"]

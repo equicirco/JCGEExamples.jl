@@ -3,6 +3,19 @@
 ## Reference
 Chapter 6, Hosoe, N, Gasawa, K, and Hashimoto, H. Handbook of Computable General Equilibrium Modeling. University of Tokyo Press, Tokyo, Japan, 2004.
 
+## Usage
+
+```julia
+using JCGEExamples.StandardCGE
+
+spec = model()
+reference = baseline()
+result = solve()
+```
+
+These calls use the StandardCGE example's bundled `sam_2_2.csv` calibration.
+`model` and `solve` also accept an explicit `sam_path` or `sam_table`.
+
 ## Equations
 
 Equations are an auto-generated dump from the model specification.
@@ -252,13 +265,13 @@ Q_{i} = gamma_{i} \cdot ({delta\_m}_{i} \cdot {M_{i}}^{eta_i} + {delta\_d}_{i} \
 `armington.eqM[BRD]`
 
 ```math
-M_{i} = ({gamma_{i}}^{eta_i} \cdot {delta\_m}_{i} \cdot pq_{i} / (1 + 0 + {tau\_m}_{i}) \cdot pm_{i})^{1/(1-eta_i)} \cdot Q_{i}
+M_{i} = \left(\frac{{gamma_{i}}^{eta_i} \cdot {delta\_m}_{i} \cdot pq_{i}}{(1 + 0 + {tau\_m}_{i}) \cdot pm_{i}}\right)^{1/(1-eta_i)} \cdot Q_{i}
 ```
 
 `armington.eqD[BRD]`
 
 ```math
-D_{i} = ({gamma_{i}}^{eta_i} \cdot {delta\_d}_{i} \cdot pq_{i} / 1 \cdot pd_{i})^{1/(1-eta_i)} \cdot Q_{i}
+D_{i} = \left(\frac{{gamma_{i}}^{eta_i} \cdot {delta\_d}_{i} \cdot pq_{i}}{1 \cdot pd_{i}}\right)^{1/(1-eta_i)} \cdot Q_{i}
 ```
 
 `armington.eqQ[MLK]`
@@ -270,13 +283,13 @@ Q_{i} = gamma_{i} \cdot ({delta\_m}_{i} \cdot {M_{i}}^{eta_i} + {delta\_d}_{i} \
 `armington.eqM[MLK]`
 
 ```math
-M_{i} = ({gamma_{i}}^{eta_i} \cdot {delta\_m}_{i} \cdot pq_{i} / (1 + 0 + {tau\_m}_{i}) \cdot pm_{i})^{1/(1-eta_i)} \cdot Q_{i}
+M_{i} = \left(\frac{{gamma_{i}}^{eta_i} \cdot {delta\_m}_{i} \cdot pq_{i}}{(1 + 0 + {tau\_m}_{i}) \cdot pm_{i}}\right)^{1/(1-eta_i)} \cdot Q_{i}
 ```
 
 `armington.eqD[MLK]`
 
 ```math
-D_{i} = ({gamma_{i}}^{eta_i} \cdot {delta\_d}_{i} \cdot pq_{i} / 1 \cdot pd_{i})^{1/(1-eta_i)} \cdot Q_{i}
+D_{i} = \left(\frac{{gamma_{i}}^{eta_i} \cdot {delta\_d}_{i} \cdot pq_{i}}{1 \cdot pd_{i}}\right)^{1/(1-eta_i)} \cdot Q_{i}
 ```
 
 `transformation.eqZ[BRD]`

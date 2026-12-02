@@ -3,6 +3,18 @@
 ## Reference
 Multiple equilibria model in MPSGE, Kehoe, T, A Numerical Investigation of the Multiplicity of Equilibria. Mathematical Programming Study 23 (1985), 240-258.
 
+## Usage
+
+```julia
+using JCGEExamples.KEHOMGE
+
+results = [KEHOMGE.solve(; eq) for eq in (:EQ1, :EQ2, :EQ3)]
+```
+
+`eq` selects one of the three starting price vectors in `data/sp.csv`. PATH
+converges to a distinct solution from each of these starts with the bundled
+calibration.
+
 ## Equations
 
 Equations are an auto-generated dump from the model specification.

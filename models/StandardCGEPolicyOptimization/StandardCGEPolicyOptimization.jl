@@ -4,7 +4,7 @@ production-tax optimization around the StandardCGE model using Differential Evol
 """
 module StandardCGEPolicyOptimization
 
-using ..StandardCGE
+import ..StandardCGE
 using JCGEOptimize
 using JCGEOutput
 using JCGERuntime
@@ -12,12 +12,20 @@ using JuMP
 import Ipopt
 import Metaheuristics
 
-export tax_spec, evaluate_policy, problem, run_example
+export model, tax_spec, evaluate_policy, problem, run_example
 
 const GOODS = (:BRD, :MLK)
 const TAX_NAMES = (:tax_bread, :tax_milk)
 const INNER_OPTIMIZER = JuMP.optimizer_with_attributes(Ipopt.Optimizer,
     "print_level" => 0, "sb" => "yes", "tol" => 1e-9)
+
+"""
+    model() -> RunSpec
+
+Build the inner CGE specification using the bundled StandardCGE calibration.
+`problem()` constructs the outer policy optimization around this specification.
+"""
+model() = StandardCGE.model(; sam_path = joinpath(StandardCGE.datadir(), "sam_2_2.csv"))
 
 """Copy the reference specification and set production taxes in every affected block."""
 function tax_spec(reference, decisions)
@@ -66,7 +74,7 @@ the original model. Tax bounds are illustrative and configurable.
 """
 function problem(; revenue_floor = nothing, tax_upper = 0.30,
     residual_tolerance = 1e-6, revenue_tolerance = 1e-6)
-    reference = StandardCGE.model(; sam_path = joinpath(StandardCGE.datadir(), "sam_2_2.csv"))
+    reference = model()
     government = only(block for block in reference.model.blocks if block.name == :government)
     initial = NamedTuple{TAX_NAMES}(Tuple(government.params.tau_z[good] for good in GOODS))
     baseline = evaluate_policy(reference, initial; residual_tolerance)

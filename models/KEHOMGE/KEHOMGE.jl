@@ -21,6 +21,7 @@ function _load_data()
     a_mat = JCGECalibrate.load_labeled_matrix(joinpath(datadir, "a.csv"))
     alpha_mat = JCGECalibrate.load_labeled_matrix(joinpath(datadir, "alpha.csv"))
     endow_mat = JCGECalibrate.load_labeled_matrix(joinpath(datadir, "e.csv"))
+    starting_prices = JCGECalibrate.load_labeled_matrix(joinpath(datadir, "sp.csv"))
 
     goods = a_mat.row_labels
     sectors = a_mat.col_labels
@@ -48,16 +49,22 @@ function _load_data()
         a_in=a_in_mat,
         alpha=alpha_mat,
         endow=endow_mat,
+        starting_prices=starting_prices,
     )
 end
 
 """
     model(; eq=:EQ1) -> RunSpec
 
-Return a RunSpec for the KEHOMGE MCP model.
+Return a RunSpec for the KEHOMGE MCP model using the starting prices in
+column `eq` (`:EQ1`, `:EQ2`, or `:EQ3`) of `data/sp.csv`.
 """
 function model(; eq::Symbol=:EQ1)
     data = _load_data()
+    eq in data.starting_prices.col_labels ||
+        throw(ArgumentError("Unknown KEHOMGE starting-price column $(eq). Choose from $(join(data.starting_prices.col_labels, ", "))."))
+    start = Dict(JCGEBlocks.global_var(:pq, good) => data.starting_prices[good, eq]
+        for good in data.goods)
 
     sets = JCGECore.Sets(data.goods, data.sectors, data.goods, data.consumers)
     mappings = JCGECore.Mappings(Dict(s => data.goods[1] for s in data.sectors))
@@ -67,6 +74,7 @@ function model(; eq::Symbol=:EQ1)
     prod_block = JCGEBlocks.activity_analysis(:activity, data.sectors, data.goods; params=params)
     cons_block = JCGEBlocks.consumer_endowment_cd(:consumers, data.consumers, data.goods; params=params)
     market_block = JCGEBlocks.commodity_market_clearing(:markets, data.goods, data.sectors, data.consumers; params=params)
+    init_block = JCGEBlocks.initial_values(:init, (start=start,))
     numeraire_block = JCGEBlocks.numeraire(:numeraire, :commodity, data.goods[1], 1.0)
 
     closure = JCGECore.ClosureSpec(data.goods[1])
@@ -77,6 +85,7 @@ function model(; eq::Symbol=:EQ1)
     push!(section_blocks[:production], prod_block)
     push!(section_blocks[:households], cons_block)
     push!(section_blocks[:markets], market_block)
+    push!(section_blocks[:init], init_block)
     push!(section_blocks[:closure], numeraire_block)
     sections = [JCGECore.section(sym, section_blocks[sym]) for sym in allowed_sections]
     required_nonempty = [:production, :households, :markets]

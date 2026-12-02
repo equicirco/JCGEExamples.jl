@@ -15,6 +15,8 @@ export model, baseline, scenario, datadir, solve
     model(; sam_table, sam_path, kwargs...) -> RunSpec
 
 Return a RunSpec for the StandardCGE model port.
+When neither `sam_table` nor `sam_path` is supplied, use this example's bundled
+two-good calibration in `data/sam_2_2.csv`.
 """
 function model(; sam_table::Union{Nothing,JCGECalibrate.SAMTable} = nothing,
     sam_path::Union{Nothing,AbstractString} = nothing,
@@ -28,7 +30,7 @@ function model(; sam_table::Union{Nothing,JCGECalibrate.SAMTable} = nothing,
     investment_label::String = "INV",
     restOfTheWorld_label::String = "EXT")
     if sam_table === nothing
-        sam_path === nothing && error("Provide sam_table or sam_path to StandardCGE.model()")
+        sam_path = sam_path === nothing ? joinpath(datadir(), "sam_2_2.csv") : sam_path
         sam_table = JCGECalibrate.load_sam_table(sam_path;
             goods = goods,
             factors = factors,

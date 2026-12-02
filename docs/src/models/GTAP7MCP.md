@@ -16,7 +16,7 @@ shock = GTAP7MCP.scenario(:factor_endowment;
 ```
 
 The MCP pairs the compact model's production, demand, trade, market-clearing,
-external-account, and saving--investment conditions with their model
+transport-service, external-account, and saving--investment conditions with their model
 variables. The existing commodity numeraire and one redundant market-clearing
 identity provide the closure. `solve` uses `PATHSolver.jl`; the bundled
 synthetic instance is below PATH's free problem-size limit.

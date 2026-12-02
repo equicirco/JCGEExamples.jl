@@ -31,12 +31,17 @@ The example is included in JCGEExamples and uses its registered dependencies:
 using JCGEExamples.StandardCGEPolicyOptimization
 using JCGEOptimize, JCGEOutput
 
+spec = model()
 result = run_example()
 result.optimization.best.decisions
 result.checked
 evaluation_rows(result.optimization)
 JCGEOutput.tidy(result.best_equilibrium)
 ```
+
+`model()` returns the inner CGE specification using the bundled StandardCGE
+calibration. `problem()` constructs the outer policy optimization, and
+`run_example()` runs its Differential Evolution search.
 
 The default search uses a population of 24, seed 11, and at most 400 model
 evaluations. `run_example` accepts `population`, `seed`, `max_evaluations`,

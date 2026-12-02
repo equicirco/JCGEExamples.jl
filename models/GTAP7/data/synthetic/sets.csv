@@ -3,5 +3,6 @@ region,EAST
 region,WEST
 product,AGRI
 product,MANUF
+product,TRANS
 factor,CAPITAL
 factor,LABOUR

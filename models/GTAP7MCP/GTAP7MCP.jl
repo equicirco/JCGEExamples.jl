@@ -98,6 +98,10 @@ function _pairing(eq, route_endpoints::Dict{Symbol,Tuple{Symbol,Symbol}})
         elseif tag in (:armington_sourcing, :armington_sourcing_cobb_douglas)
             return _mcp_var(:T, only(indices))
         end
+    elseif block == :transport
+        tag == :margin_quantity && return _mcp_var(:XT_MARGIN, only(indices))
+        tag == :margin_price && return _mcp_var(:P_MARGIN, only(indices))
+        tag == :margin_supply && return _mcp_var(:XM_MARGIN, indices...)
     elseif block == :composite_market
         tag == :regional_composite_market && return _mcp_var(:pq, first(indices))
     end
@@ -190,9 +194,7 @@ function solve(; optimizer=PATHSolver.Optimizer, scenario_name::Symbol=:baseline
     end
     baseline_result = _solve(model(; scenario_name=:baseline, kwargs...); optimizer=optimizer)
     start_values = JCGERuntime.snapshot(baseline_result)
-    # A delivery-cost scenario changes a route's calibrated delivered-price
-    # wedge. Retain that scenario-specific price start instead of overwriting
-    # it with the baseline route price.
+    # Retain the CIF price start implied by the shocked transport requirement.
     for name in collect(keys(start_values))
         startswith(String(name), "pD_") && delete!(start_values, name)
     end

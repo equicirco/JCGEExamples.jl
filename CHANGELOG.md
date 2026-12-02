@@ -14,9 +14,20 @@ Security: For vulnerabilities.
 ### Added
 - StandardCGEPolicyOptimization: constrained production-tax optimization using
   Differential Evolution through JCGEOptimize, with documentation and solver-backed tests.
+- Document the full GTAP7 input format and add an optional baseline build
+  check for a local calibrated export.
 
 ### Fixed
+- Use the bundled StandardCGE calibration for that example's no-argument calls,
+  while preserving explicitly supplied SAM files and tables.
+- Give the policy-optimization example its own exported `model()` entry point.
 - Require JCGERuntime 0.1.7 for JuMP expression-sum compatibility.
+- Correct compact GTAP7 CET calibration and retain perfect transformation in
+  the source baseline. Require JCGEBlocks 0.1.8 for the corrected generic CET blocks.
+- Account for GTAP7 delivery costs through explicit transport services and
+  credit regional suppliers for freight paid by buyers outside the model.
+- Pass scenario arguments correctly in the optional GTAP7 solver tests.
+- Use the selected KEHOMGE starting prices to reproduce three distinct solutions.
 
 ## [0.2.1] - 2026-09-22
 ### Added

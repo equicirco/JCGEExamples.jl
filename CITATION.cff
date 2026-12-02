@@ -1,7 +1,8 @@
 cff-version: 1.2.0
 title: JCGEExamples.jl - Reference models and examples for JCGE.
 message: >-
-  v0.2.2 - Adds StandardCGE policy optimization with JCGEOptimize.
+  v0.2.2 - Adds StandardCGE policy optimization with JCGEOptimize and fixes the
+  GTAP7 and KEHOMGE examples.
 type: software
 doi: 10.5281/zenodo.18335739
 authors:

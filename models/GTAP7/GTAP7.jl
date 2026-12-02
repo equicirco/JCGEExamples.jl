@@ -32,6 +32,9 @@ struct GTAP7Data
     routes::Vector{GTAPTradeRoute}
     route_value::Dict{Symbol,Float64}
     delivery_wedge::Dict{Symbol,Float64}
+    margin_requirement::Dict{Tuple{Symbol,Symbol},Float64}
+    margin_supply::Dict{Tuple{Symbol,Symbol},Float64}
+    margin_elasticity::Dict{Symbol,Float64}
     armington_elasticity::Dict{Tuple{Symbol,Symbol},Float64}
     cet_elasticity::Dict{Tuple{Symbol,Symbol},Float64}
     substitution_parameter::Dict{Tuple{Symbol,Symbol},Float64}
@@ -91,6 +94,43 @@ struct GlobalInvestmentAllocationBlock <: JCGECore.AbstractBlock
     name::Symbol
     regions::Vector{Symbol}
     goods_by_region::Dict{Symbol,Vector{Symbol}}
+    params::NamedTuple
+end
+
+"""Compact GTAP bilateral trade with explicit FOB-to-CIF transport services."""
+struct GTAP7BilateralTradeBlock <: JCGECore.AbstractBlock
+    name::Symbol
+    regions::Vector{Symbol}
+    routes::Vector{GTAPTradeRoute}
+    goods::Dict{Tuple{Symbol,Symbol},Symbol}
+    params::NamedTuple
+end
+
+"""GTAP's global transport pool and CES sourcing from regional composites."""
+struct GTAP7TransportPoolBlock <: JCGECore.AbstractBlock
+    name::Symbol
+    modes::Vector{Symbol}
+    routes::Vector{GTAPTradeRoute}
+    goods::Dict{Tuple{Symbol,Symbol},Symbol}
+    params::NamedTuple
+end
+
+"""Compact GTAP external balances for goods and transport services."""
+struct GTAP7ExternalAccountBlock <: JCGECore.AbstractBlock
+    name::Symbol
+    regions::Vector{Symbol}
+    routes::Vector{GTAPTradeRoute}
+    goods::Dict{Tuple{Symbol,Symbol},Symbol}
+    params::NamedTuple
+end
+
+"""Regional composite markets, including purchases by the global transport pool."""
+struct GTAP7CompositeMarketBlock <: JCGECore.AbstractBlock
+    name::Symbol
+    regions::Vector{Symbol}
+    goods_by_region::Dict{Symbol,Vector{Symbol}}
+    activities_by_region::Dict{Symbol,Vector{Symbol}}
+    margin_goods::Dict{Symbol,Tuple{Symbol,Symbol}}
     params::NamedTuple
 end
 
@@ -2121,6 +2161,174 @@ function _cde_weight_expr(good, region)
     ])
 end
 
+function JCGECore.build!(block::GTAP7BilateralTradeBlock,
+    ctx::JCGERuntime.KernelContext, spec::JCGECore.RunSpec)
+    p = block.params
+    supply, demand = _route_groups(block.routes)
+    for route in block.routes
+        for variable in (:T, :pS, :pD)
+            _full_variable!(ctx, ctx.model, variable, route.id; lower=p.positive_lower)
+        end
+        # GTAP pmcifeq: CIF = FOB + transport-service cost per unit shipped.
+        margin_cost = EAdd([EMul([
+            EParam(:margin_requirement, Any[route.id, mode]), EVar(:P_MARGIN, Any[mode]),
+        ]) for (id, mode) in sort!(collect(keys(p.margin_requirement))) if id == route.id])
+        _register_gtap7_equation!(ctx, block, :trade_delivery_price, route.id;
+            info="CIF delivered price equals FOB seller price plus transport-service cost",
+            expr=EEq(EVar(:pD, Any[route.id]), EAdd([EVar(:pS, Any[route.id]), margin_cost])))
+        if route.origin == :ROW || route.destination == :ROW
+            _register_gtap7_equation!(ctx, block, :row_trade_price, route.id;
+                info="ROW FOB price is exogenous",
+                expr=EEq(EVar(:pS, Any[route.id]), EParam(:world_price, Any[route.id])))
+        end
+    end
+    for ((product, region), routes) in supply
+        good = block.goods[(product, region)]
+        rho = p.cet_exponent[(product, region)]
+        scale = EParam(:cet_scale, Any[product, region])
+        output = EVar(:Z, Any[good])
+        output_price = EMul([EAdd([EConst(1.0), EParam(:output_tax, Any[product, region])]),
+            EVar(:pz, Any[good])])
+        terms = EAdd([EMul([EParam(:cet_share, Any[route.id]),
+            isone(rho) ? EVar(:T, Any[route.id]) : EPow(EVar(:T, Any[route.id]), EConst(rho))])
+            for route in routes])
+        aggregate = isone(rho) ? terms : EPow(terms, EConst(inv(rho)))
+        _register_gtap7_equation!(ctx, block, :cet_quantity, product, region;
+            info="regional output is a CET transformation of destination sales",
+            expr=EEq(output, EMul([scale, aggregate])))
+        for route in routes
+            marginal_revenue = isone(rho) ?
+                EMul([scale, EParam(:cet_share, Any[route.id]), output_price]) :
+                EMul([EPow(scale, EConst(rho)), EParam(:cet_share, Any[route.id]),
+                    output_price, EPow(EDiv(EVar(:T, Any[route.id]), output), EConst(rho - 1.0))])
+            _register_gtap7_equation!(ctx, block, :cet_allocation, route.id;
+                info="destination sales satisfy the CET marginal-revenue condition",
+                expr=EEq(EVar(:pS, Any[route.id]), marginal_revenue))
+        end
+    end
+    for ((product, region), routes) in demand
+        good = block.goods[(product, region)]
+        _full_variable!(ctx, ctx.model, :Q, good; lower=p.positive_lower)
+        rho = p.armington_exponent[(product, region)]
+        scale = EParam(:armington_scale, Any[product, region])
+        composite = EVar(:Q, Any[good])
+        aggregate = if iszero(rho)
+            prod_expr = [EPow(EVar(:T, Any[route.id]), EParam(:armington_share, Any[route.id]))
+                for route in routes]
+            EMul([scale, EMul(prod_expr)])
+        else
+            EMul([scale, EPow(EAdd([EMul([EParam(:armington_share, Any[route.id]),
+                EPow(EVar(:T, Any[route.id]), EConst(rho))]) for route in routes]), EConst(inv(rho)))])
+        end
+        _register_gtap7_equation!(ctx, block, :armington_quantity, product, region;
+            info="regional composite quantity aggregates bilateral purchases",
+            expr=EEq(composite, aggregate))
+        for route in routes
+            share = EParam(:armington_share, Any[route.id])
+            relative_price = EDiv(EMul([share, EVar(:pq, Any[good])]), EVar(:pD, Any[route.id]))
+            sourcing = iszero(rho) ? relative_price :
+                EPow(EMul([EPow(scale, EConst(rho)), relative_price]), EConst(inv(1.0 - rho)))
+            _register_gtap7_equation!(ctx, block, :armington_sourcing, route.id;
+                info="bilateral sourcing responds to CIF delivered prices",
+                expr=EEq(EVar(:T, Any[route.id]), EMul([sourcing, composite])))
+        end
+    end
+    return nothing
+end
+
+function _margin_demand(routes, mode, requirements)
+    return _full_sum([EMul([
+        EParam(:margin_requirement, Any[route.id, mode]), EVar(:T, Any[route.id]),
+    ]) for route in routes if haskey(requirements, (route.id, mode))])
+end
+
+function _margin_supply_per_unit(mode, region, good, elasticity)
+    return EMul([
+        EParam(:margin_share, Any[mode, region]),
+        EPow(EDiv(EVar(:P_MARGIN, Any[mode]), EVar(:pq, Any[good])), EConst(elasticity)),
+    ])
+end
+
+function JCGECore.build!(block::GTAP7TransportPoolBlock,
+    ctx::JCGERuntime.KernelContext, spec::JCGECore.RunSpec)
+    p = block.params
+    for mode in block.modes
+        _full_variable!(ctx, ctx.model, :P_MARGIN, mode; lower=p.positive_lower, start=1.0)
+        _full_variable!(ctx, ctx.model, :XT_MARGIN, mode; lower=0.0)
+        suppliers = sort!([region for (candidate, region) in keys(p.margin_share) if candidate == mode])
+        sigma = p.margin_elasticity[mode]
+        # GTAP xtmgeq and ptmgeq, including the exact unit-elastic limit.
+        _register_gtap7_equation!(ctx, block, :margin_quantity, mode;
+            info="global transport output equals bilateral transport requirements",
+            expr=EEq(EVar(:XT_MARGIN, Any[mode]), _margin_demand(block.routes, mode, p.margin_requirement)))
+        price = if isone(sigma)
+            EMul([EPow(EVar(:pq, Any[block.goods[(mode, region)]]),
+                EParam(:margin_share, Any[mode, region])) for region in suppliers])
+        else
+            EPow(EAdd([EMul([EParam(:margin_share, Any[mode, region]),
+                EPow(EVar(:pq, Any[block.goods[(mode, region)]]), EConst(1.0 - sigma))])
+                for region in suppliers]), EConst(inv(1.0 - sigma)))
+        end
+        _register_gtap7_equation!(ctx, block, :margin_price, mode;
+            info="global transport price is a CES index of regional supplier prices",
+            expr=EEq(EVar(:P_MARGIN, Any[mode]), price))
+        for region in suppliers
+            _full_variable!(ctx, ctx.model, :XM_MARGIN, mode, region; lower=0.0)
+            # GTAP xatmgeq: regional suppliers are paid for real transport services.
+            _register_gtap7_equation!(ctx, block, :margin_supply, mode, region;
+                info="CES regional sourcing of the global transport service",
+                expr=EEq(EVar(:XM_MARGIN, Any[mode, region]), EMul([
+                    EVar(:XT_MARGIN, Any[mode]),
+                    _margin_supply_per_unit(mode, region, block.goods[(mode, region)], sigma),
+                ])))
+        end
+    end
+    return nothing
+end
+
+function JCGECore.build!(block::GTAP7ExternalAccountBlock,
+    ctx::JCGERuntime.KernelContext, spec::JCGECore.RunSpec)
+    p = block.params
+    outward = [route for route in block.routes if route.destination == :ROW]
+    inward = [route for route in block.routes if route.origin == :ROW]
+    modes = sort!([mode for mode in keys(p.margin_elasticity)
+        if any(route -> get(p.margin_requirement, (route.id, mode), 0.0) > 0.0, outward)])
+    row_margin_demand = Dict(mode => _margin_demand(outward, mode, p.margin_requirement)
+        for mode in modes)
+
+    for region in block.regions
+        _full_variable!(ctx, ctx.model, :FSAV, region; lower=-Inf)
+        fob_value(route) = EMul([EVar(:pS, Any[route.id]), EVar(:T, Any[route.id])])
+        imports = _full_sum([fob_value(route) for route in inward if route.destination == region])
+        exports = _full_sum([fob_value(route) for route in outward if route.origin == region])
+        # Apply the pool's CES sourcing to the part of demand paid by ROW buyers.
+        transport_exports = _full_sum([EMul([
+            EVar(:pq, Any[block.goods[(mode, region)]]),
+            _margin_supply_per_unit(mode, region, block.goods[(mode, region)], p.margin_elasticity[mode]),
+            row_margin_demand[mode],
+        ]) for mode in modes if haskey(p.margin_share, (mode, region))])
+        _register_gtap7_equation!(ctx, block, :regional_external_balance, region;
+            info="foreign saving equals FOB goods imports minus FOB goods exports and transport exports to ROW",
+            expr=EEq(EVar(:FSAV, Any[region]), EAdd([imports, ENeg(exports), ENeg(transport_exports)])))
+    end
+    return nothing
+end
+
+function JCGECore.build!(block::GTAP7CompositeMarketBlock,
+    ctx::JCGERuntime.KernelContext, spec::JCGECore.RunSpec)
+    for region in block.regions, good in block.goods_by_region[region]
+        margin_demand = haskey(block.margin_goods, good) ?
+            EVar(:XM_MARGIN, Any[block.margin_goods[good]...]) : EConst(0.0)
+        _register_gtap7_equation!(ctx, block, :regional_composite_market, good, region;
+            info="composite supply covers intermediate, household, government, investment and transport-pool demand",
+            expr=EEq(EVar(:Q, Any[good]), EAdd([
+                EAdd([EVar(:X, Any[good, activity]) for activity in block.activities_by_region[region]]),
+                EVar(:Xp, Any[good]), EVar(:Xg, Any[good]), EVar(:Xv, Any[good]), margin_demand,
+            ])))
+    end
+    return nothing
+end
+
 function _cde_weight_expr(index::Symbol, region::Symbol, index_name::Symbol)
     component = EIndex(index_name)
     exponent = EMul([
@@ -2571,6 +2779,7 @@ function load_data(data_dir::AbstractString=datadir())
         product in products || error("Trade route $(id) uses unknown product $(product).")
         origin == :ROW || origin in regions || error("Trade route $(id) uses unknown origin $(origin).")
         destination == :ROW || destination in regions || error("Trade route $(id) uses unknown destination $(destination).")
+        origin == :ROW && destination == :ROW && error("Trade route $(id) must involve a modelled region.")
         value = Float64(row.value)
         wedge = Float64(row.delivery_wedge)
         value > 0.0 || error("Trade route $(id) must have a strictly positive value.")
@@ -2580,6 +2789,9 @@ function load_data(data_dir::AbstractString=datadir())
         route_value[id] = value
         delivery_wedge[id] = wedge
     end
+
+    margin_requirement, margin_supply, margin_elasticity =
+        _load_transport_margins(data_dir, regions, products, route_value, delivery_wedge)
 
     elasticity_path = joinpath(data_dir, "elasticities.csv")
     isfile(elasticity_path) || error("Missing elasticities.csv in $(data_dir)")
@@ -2635,11 +2847,72 @@ function load_data(data_dir::AbstractString=datadir())
         routes,
         route_value,
         delivery_wedge,
+        margin_requirement,
+        margin_supply,
+        margin_elasticity,
         armington_elasticity,
         cet_elasticity,
         substitution_parameter,
         expansion_parameter,
     )
+end
+
+function _load_transport_margins(data_dir, regions, products, route_value, delivery_wedge)
+    requirements = Dict{Tuple{Symbol,Symbol},Float64}()
+    supply = Dict{Tuple{Symbol,Symbol},Float64}()
+    elasticity = Dict{Symbol,Float64}()
+    margin_path = joinpath(data_dir, "margins.csv")
+    supply_path = joinpath(data_dir, "margin_supply.csv")
+    if !isfile(margin_path) && !isfile(supply_path)
+        all(isone, values(delivery_wedge)) ||
+            error("Non-unit delivery wedges require margins.csv and margin_supply.csv.")
+        return requirements, supply, elasticity
+    end
+    isfile(margin_path) && isfile(supply_path) ||
+        error("Transport margins require both margins.csv and margin_supply.csv.")
+    margins = DataFrame(CSV.File(margin_path))
+    all(in(Symbol.(names(margins))), (:route, :mode, :coefficient)) ||
+        error("margins.csv must contain route,mode,coefficient.")
+    for row in eachrow(margins)
+        route, mode, coefficient = Symbol(row.route), Symbol(row.mode), Float64(row.coefficient)
+        haskey(route_value, route) || error("Unknown transport-margin route $(route).")
+        mode in products || error("Transport mode $(mode) must be a produced commodity.")
+        isfinite(coefficient) && coefficient >= 0.0 || error("Transport requirements must be finite and non-negative.")
+        key = (route, mode)
+        haskey(requirements, key) && error("Duplicate transport requirement $(key).")
+        requirements[key] = coefficient
+    end
+    suppliers = DataFrame(CSV.File(supply_path))
+    all(in(Symbol.(names(suppliers))), (:mode, :region, :value, :elasticity)) ||
+        error("margin_supply.csv must contain mode,region,value,elasticity.")
+    for row in eachrow(suppliers)
+        mode, region = Symbol(row.mode), Symbol(row.region)
+        value, sigma = Float64(row.value), Float64(row.elasticity)
+        mode in products && region in regions || error("Unknown transport supplier $(mode), $(region).")
+        isfinite(value) && value > 0.0 || error("Transport supply values must be finite and positive.")
+        isfinite(sigma) && sigma > 0.0 || error("Transport supply elasticities must be finite and positive.")
+        key = (mode, region)
+        haskey(supply, key) && error("Duplicate transport supplier $(key).")
+        haskey(elasticity, mode) && elasticity[mode] != sigma &&
+            error("Transport supply elasticity must agree across suppliers of $(mode).")
+        supply[key] = value
+        elasticity[mode] = sigma
+    end
+    Set(last(key) for key in keys(requirements)) == Set(keys(elasticity)) ||
+        error("Transport requirements and supply must cover the same modes.")
+    for mode in keys(elasticity)
+        required = sum(coefficient * route_value[route] for ((route, candidate), coefficient) in requirements
+            if candidate == mode)
+        supplied = sum(value for ((candidate, region), value) in supply if candidate == mode)
+        isapprox(required, supplied; atol=1e-8, rtol=1e-8) ||
+            error("Transport supply for $(mode) is $(supplied), but routes require $(required).")
+    end
+    for (route, wedge) in delivery_wedge
+        margin = sum((coefficient for ((candidate, mode), coefficient) in requirements if candidate == route); init=0.0)
+        isapprox(wedge, 1.0 + margin; atol=1e-8, rtol=1e-8) ||
+            error("Delivery wedge for $(route) must equal one plus its calibrated transport requirements.")
+    end
+    return requirements, supply, elasticity
 end
 
 _regional_symbol(base::Symbol, region::Symbol) = Symbol(base, "_", region)
@@ -2649,19 +2922,37 @@ function _regional_mapping(items::Vector{Symbol}, regions::Vector{Symbol})
         for item in items for region in regions)
 end
 
-function _calibrate_ces(flows::Vector{Float64}, aggregate::Float64, exponent::Float64)
+function _calibrate_ces(flows::Vector{Float64}, aggregate::Float64, exponent::Float64;
+    prices::Vector{Float64}=ones(length(flows)))
     aggregate > 0.0 || error("CES aggregate must be positive.")
     all(>(0.0), flows) || error("CES calibration requires strictly positive flows.")
-    exponent < 1.0 || error("CES/CET exponent must be less than one.")
+    exponent < 1.0 || error("CES exponent must be less than one.")
+    length(prices) == length(flows) && all(price -> isfinite(price) && price > 0.0, prices) ||
+        error("CES calibration requires one finite, positive price per flow.")
     if iszero(exponent)
-        shares = flows ./ sum(flows)
+        expenditure = prices .* flows
+        shares = expenditure ./ sum(expenditure)
         scale = aggregate / prod(flow ^ share for (flow, share) in zip(flows, shares))
         return shares, scale
     end
-    denominator = sum(flow ^ (1.0 - exponent) for flow in flows)
-    shares = [flow ^ (1.0 - exponent) / denominator for flow in flows]
+    weights = prices .* flows .^ (1.0 - exponent)
+    denominator = sum(weights)
+    shares = weights ./ denominator
     scale = (denominator / aggregate ^ (1.0 - exponent)) ^ (1.0 / exponent)
     return shares, scale
+end
+
+function _calibrate_cet(flows::Vector{Float64}, aggregate::Float64, elasticity::Float64)
+    isfinite(aggregate) && aggregate > 0.0 || error("CET aggregate must be finite and positive.")
+    !isempty(flows) && all(flow -> isfinite(flow) && flow > 0.0, flows) ||
+        error("CET calibration requires strictly positive, finite flows.")
+    elasticity > 0.0 || error("CET elasticity must be positive (or Inf for perfect transformation).")
+    exponent = isinf(elasticity) ? 1.0 : 1.0 + inv(elasticity)
+    isfinite(exponent) || error("CET elasticity produces a non-finite exponent.")
+    weights = flows .^ (1.0 - exponent)
+    shares = weights ./ sum(weights)
+    scale = aggregate / sum(share * flow ^ exponent for (share, flow) in zip(shares, flows)) ^ inv(exponent)
+    return shares, scale, exponent
 end
 
 function _regional_calibration(sam_table::JCGECalibrate.SAMTable)
@@ -2744,17 +3035,20 @@ function _trade_parameters(data::GTAP7Data, calibrations, good_map)
         armington_rho = JCGECalibrate.rho_from_sigma(data.armington_elasticity[(product, region)])
         demand_routes = demand[(product, region)]
         demand_flows = [data.route_value[route.id] for route in demand_routes]
-        armington_shares, armington_scale_value = _calibrate_ces(demand_flows, cal.start.Q0[product], armington_rho)
+        composite = cal.start.Q0[product] + get(data.margin_supply, (product, region), 0.0)
+        demand_prices = [data.delivery_wedge[route.id] for route in demand_routes]
+        armington_shares, armington_scale_value = _calibrate_ces(demand_flows, composite, armington_rho;
+            prices=demand_prices)
         armington_scale[(product, region)] = armington_scale_value
         armington_exponent[(product, region)] = armington_rho
         for (route, share) in zip(demand_routes, armington_shares)
             armington_share[route.id] = share
         end
 
-        cet_rho = JCGECalibrate.rho_from_sigma(data.cet_elasticity[(product, region)])
         supply_routes = supply[(product, region)]
         supply_flows = [data.route_value[route.id] for route in supply_routes]
-        cet_shares, cet_scale_value = _calibrate_ces(supply_flows, cal.start.Z0[product], cet_rho)
+        cet_shares, cet_scale_value, cet_rho = _calibrate_cet(
+            supply_flows, cal.start.Z0[product], data.cet_elasticity[(product, region)])
         cet_scale[(product, region)] = cet_scale_value
         cet_exponent[(product, region)] = cet_rho
         for (route, share) in zip(supply_routes, cet_shares)
@@ -2840,9 +3134,10 @@ function _validate_flow_totals(data::GTAP7Data, calibrations)
     supply, demand = _route_groups(data.routes)
     for product in data.products, region in data.regions
         output = calibrations[region].start.Z0[product]
-        composite = calibrations[region].start.Q0[product]
+        composite = calibrations[region].start.Q0[product] + get(data.margin_supply, (product, region), 0.0)
         supply_total = sum(data.route_value[route.id] for route in supply[(product, region)])
-        demand_total = sum(data.route_value[route.id] for route in demand[(product, region)])
+        demand_total = sum(data.delivery_wedge[route.id] * data.route_value[route.id]
+            for route in demand[(product, region)])
         isapprox(output, supply_total; atol=1.0e-8, rtol=1.0e-8) ||
             error("Trade supply routes for $(product), $(region) sum to $(supply_total), not SAM output $(output).")
         isapprox(composite, demand_total; atol=1.0e-8, rtol=1.0e-8) ||
@@ -2863,9 +3158,9 @@ allocation.
 The declared counterfactuals are regional factor-endowment and productivity
 changes; regional output- and direct-tax changes; regional private- and
 government-demand preference changes; regional private-saving changes; and a
-delivery-cost change on one declared trade route. A delivery-cost shock changes
-the calibrated delivery wedge only: tariff and transport-margin accounts are
-not represented in this core example.
+transport-cost change on one declared trade route. A transport-cost shock
+scales the services required per unit shipped. CIF prices include their cost;
+a global pool purchases them from regional producers using CES sourcing.
 """
 function model(; data_dir::AbstractString=datadir(), scenario_name::Symbol=:baseline,
     endowment_region::Union{Nothing,Symbol}=nothing,
@@ -2948,6 +3243,8 @@ function model(; data_dir::AbstractString=datadir(), scenario_name::Symbol=:base
     elseif scenario_name == :trade_cost
         trade_route in keys(data.delivery_wedge) ||
             error("A trade-cost scenario requires a declared trade_route.")
+        any(key -> first(key) == trade_route && data.margin_requirement[key] > 0.0,
+            keys(data.margin_requirement)) || error("A trade-cost shock requires observed transport margins on the selected route.")
         trade_cost_multiplier > 0.0 ||
             error("trade_cost_multiplier must be strictly positive.")
     end
@@ -2980,13 +3277,13 @@ function model(; data_dir::AbstractString=datadir(), scenario_name::Symbol=:base
     investment_good_share = Dict{Tuple{Symbol,Symbol},Float64}()
     regional_investment = Dict{Symbol,Float64}()
     start_vals = Dict{Symbol,Float64}()
-    inventory_change = Dict(good => 0.0 for good in commodities)
     output_tax_by_origin = Dict{Tuple{Symbol,Symbol},Float64}()
     private_preference_multipliers = Dict(
         (product, region) => 1.0 for product in data.products for region in data.regions)
     government_preference_multipliers = Dict(
         (product, region) => 1.0 for product in data.products for region in data.regions)
     delivery_wedge = copy(data.delivery_wedge)
+    margin_requirement = copy(data.margin_requirement)
 
     if scenario_name == :private_preference
         private_preference_multipliers[(private_preference_product, private_preference_region)] =
@@ -2995,7 +3292,11 @@ function model(; data_dir::AbstractString=datadir(), scenario_name::Symbol=:base
         government_preference_multipliers[(government_preference_product, government_preference_region)] =
             government_preference_multiplier
     elseif scenario_name == :trade_cost
-        delivery_wedge[trade_route] *= trade_cost_multiplier
+        for key in keys(margin_requirement)
+            first(key) == trade_route && (margin_requirement[key] *= trade_cost_multiplier)
+        end
+        delivery_wedge[trade_route] = 1.0 + sum(coefficient
+            for ((route, mode), coefficient) in margin_requirement if route == trade_route)
     end
 
     for region in data.regions
@@ -3041,6 +3342,8 @@ function model(; data_dir::AbstractString=datadir(), scenario_name::Symbol=:base
             end
             start_vals[JCGEBlocks.global_var(:Y, good)] = cal.start.Y0[product]
             start_vals[JCGEBlocks.global_var(:Z, good)] = cal.start.Z0[product]
+            start_vals[JCGEBlocks.global_var(:Q, good)] =
+                cal.start.Q0[product] + get(data.margin_supply, (product, region), 0.0)
             start_vals[JCGEBlocks.global_var(:Xp, good)] = cal.start.Xp0[product]
             start_vals[JCGEBlocks.global_var(:Xg, good)] = cal.start.Xg0[product]
             start_vals[JCGEBlocks.global_var(:Xv, good)] = cal.start.Xv0[product]
@@ -3070,7 +3373,6 @@ function model(; data_dir::AbstractString=datadir(), scenario_name::Symbol=:base
         start_vals[JCGEBlocks.global_var(:Td, region)] = cal.start.Td0
         start_vals[JCGEBlocks.global_var(:Sp, region)] = cal.start.Sp0
         start_vals[JCGEBlocks.global_var(:Sg, region)] = ssg[region] * public_revenue
-        start_vals[JCGEBlocks.global_var(:FSAV, region)] = 0.0
         start_vals[JCGEBlocks.global_var(:INV, region)] = sum(values(investment))
         start_vals[JCGEBlocks.global_var(:P_PRIV, region)] = sum(cal.start.Xp0.data)
         start_vals[JCGEBlocks.global_var(:U_PRIV, region)] = 1.0
@@ -3121,12 +3423,12 @@ function model(; data_dir::AbstractString=datadir(), scenario_name::Symbol=:base
     ))
 
     trade_parameters = _trade_parameters(data, calibrations, good_map)
-    push!(section_blocks[:trade], JCGEBlocks.multiregion_trade(
+    push!(section_blocks[:trade], GTAP7BilateralTradeBlock(
         :bilateral_trade,
         data.regions,
         data.routes,
-        good_map;
-        params=(
+        good_map,
+        (
             armington_scale=trade_parameters.armington_scale,
             armington_share=trade_parameters.armington_share,
             armington_exponent=trade_parameters.armington_exponent,
@@ -3135,18 +3437,47 @@ function model(; data_dir::AbstractString=datadir(), scenario_name::Symbol=:base
             cet_exponent=trade_parameters.cet_exponent,
             output_tax=output_tax_by_origin,
             delivery_wedge=delivery_wedge,
+            margin_requirement=margin_requirement,
             world_price=trade_parameters.world_price,
-            inventory_change=inventory_change,
             positive_lower=POSITIVE_LOWER,
         ),
     ))
-    push!(section_blocks[:external], JCGEBlocks.regional_external_account(:external, data.regions, data.routes))
-    push!(section_blocks[:markets], JCGEBlocks.regional_composite_market_clearing(
+    modes = sort!(collect(keys(data.margin_elasticity)))
+    margin_totals = Dict(mode => sum(value for ((candidate, region), value) in data.margin_supply
+        if candidate == mode) for mode in modes)
+    margin_share = Dict((mode, region) => value / margin_totals[mode]
+        for ((mode, region), value) in data.margin_supply)
+    margin_params = (margin_requirement=margin_requirement, margin_share=margin_share,
+        margin_elasticity=data.margin_elasticity, positive_lower=POSITIVE_LOWER)
+    push!(section_blocks[:trade], GTAP7TransportPoolBlock(:transport, modes, data.routes, good_map, margin_params))
+    push!(section_blocks[:external], GTAP7ExternalAccountBlock(:external, data.regions, data.routes, good_map, margin_params))
+    for mode in modes
+        start_vals[JCGEBlocks.global_var(:P_MARGIN, mode)] = 1.0
+        start_vals[JCGEBlocks.global_var(:XT_MARGIN, mode)] = sum(coefficient * data.route_value[route]
+            for ((route, candidate), coefficient) in margin_requirement if candidate == mode)
+    end
+    for ((mode, region), value) in data.margin_supply
+        start_vals[JCGEBlocks.global_var(:XM_MARGIN, mode, region)] = value
+    end
+    outward = [route for route in data.routes if route.destination == :ROW]
+    inward = [route for route in data.routes if route.origin == :ROW]
+    row_margin_volume = Dict(mode => sum((get(margin_requirement, (route.id, mode), 0.0) *
+        data.route_value[route.id] for route in outward); init=0.0) for mode in modes)
+    for region in data.regions
+        imports = sum((data.route_value[route.id] for route in inward if route.destination == region); init=0.0)
+        exports = sum((data.route_value[route.id] for route in outward if route.origin == region); init=0.0)
+        transport_exports = sum((get(margin_share, (mode, region), 0.0) * row_margin_volume[mode]
+            for mode in modes); init=0.0)
+        start_vals[JCGEBlocks.global_var(:FSAV, region)] = imports - exports - transport_exports
+    end
+    margin_goods = Dict(good_map[(mode, region)] => (mode, region) for (mode, region) in keys(data.margin_supply))
+    push!(section_blocks[:markets], GTAP7CompositeMarketBlock(
         :composite_market,
         data.regions,
         goods_by_region,
-        activities_by_region;
-        params=(inventory_change=inventory_change, positive_lower=POSITIVE_LOWER),
+        activities_by_region,
+        margin_goods,
+        (positive_lower=POSITIVE_LOWER,),
     ))
 
     for route in data.routes

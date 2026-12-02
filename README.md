@@ -67,12 +67,20 @@ All sections should be present (empty is allowed), and the following must be non
 - `GTAP7`: independent, data-driven implementation of the core GTAP Standard 7 multi-region structure, with an open synthetic fixture and factor-endowment, productivity, tax, preference, saving, and delivery-cost shocks.
 - `GTAP7MCP`: PATH/MCP companion to the compact GTAP7 model, with the same open synthetic fixture and declared counterfactuals.
 
-## Optional solve tests (CI)
-Solver-based tests are gated behind `JCGE_SOLVE_TESTS=1` and run via a manual GitHub Actions workflow:
-- Workflow name: `Solve Tests`
-- Workflow: `.github/workflows/solve-tests.yml`
-- Trigger: workflow_dispatch only
-- Command: `julia --project=packages/JCGEExamples -e 'using Pkg; Pkg.instantiate(); Pkg.test()'`
+## Tests
+
+Run the default suite from the repository root. It includes Ipopt and PATH solves.
+
+```sh
+julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+```
+
+Set `JCGE_SOLVE_TESTS=1` for additional model solves. The manual **Solve Tests**
+workflow in `.github/workflows/solve-tests.yml` runs the same command.
+
+```sh
+JCGE_SOLVE_TESTS=1 julia --project=. -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
+```
 
 ## MCP solver and PATH license
 MCP models use PATH via `PATHSolver.jl`. PATH can run without a license for small instances (up to 300 variables and 2000 non-zeros); larger problems require a license.
@@ -81,24 +89,14 @@ To use a license string, either:
 - set `PATH_LICENSE_STRING="<LICENSE STRING>"`, or
 - call `PATHSolver.c_api_License_SetString("<LICENSE STRING>")` before solving.
 
-### Running MCP models
-With a license:
-- `PATH_LICENSE_STRING="..." JCGE_MCP_SOLVE=1 julia --project=packages/JCGEExamples -e 'using Pkg; Pkg.test()'`
-- or in code:
-```julia
-using JCGEExamples.CamMCP
-result = CamMCP.solve(license_string="...")
-```
+The bundled MCP tests run as part of the default suite. To solve the Cameroon
+example directly, use `CamMCP.solve()` with the same PATH license setup if needed.
 
-Without a license (small problems only):
-- `JCGE_MCP_SOLVE=1 julia --project=packages/JCGEExamples -e 'using Pkg; Pkg.test()'`
-- or in code:
 ```julia
 using JCGEExamples.CamMCP
 result = CamMCP.solve()
 ```
 
-If the problem exceeds PATH's free limits, `CamMCP.solve()` will error unless a license is provided.
 ## Optional solution comparison
 A separate manual workflow compares results against `StandardCGE.jl` and `MPSGE`:
 - Workflow: `.github/workflows/compare-solutions.yml`
